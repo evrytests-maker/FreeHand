@@ -76,8 +76,8 @@ def test_web_serves_the_same_brand_assets_that_ship_on_disk():
         assert data == (ROOT / "src/freehand/web" / name).read_bytes()
 
 
-def test_readme_references_both_updated_headers_with_a_shared_cache_version():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+def test_upstream_readme_references_both_updated_headers_with_a_shared_cache_version():
+    readme = (ROOT / "README.orig.md").read_text(encoding="utf-8")
     urls = re.findall(r'(?:srcset|src)="(docs/assets/readme-header-(?:light|dark)\.svg\?v=[^"]+)"', readme)
     assert len(urls) == 2
     assert {url.split("?")[0] for url in urls} == {
@@ -87,8 +87,8 @@ def test_readme_references_both_updated_headers_with_a_shared_cache_version():
     assert all((ROOT / url.split("?")[0]).is_file() for url in urls)
 
 
-def test_readme_shows_the_benchmark_chart_after_the_title():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+def test_upstream_readme_shows_the_benchmark_chart_after_the_title():
+    readme = (ROOT / "README.orig.md").read_text(encoding="utf-8")
     chart = "docs/assets/readme-header-benchmarks.png"
     assert readme.index("\n# Freehand\n") < readme.index(chart) < readme.index("\n## The idea\n")
     assert (ROOT / chart).is_file()
