@@ -1,4 +1,4 @@
-"""Install the fork with uv and enable instruction caching for new sessions. Never migrate session files."""
+"""Install the fork with uv and enable instruction caching for new and existing compatible sessions."""
 from __future__ import annotations
 
 import json
@@ -20,6 +20,60 @@ def check_config(path: Path) -> None:
         raise ValueError(f"Expected a JSON object in {path}.")
 
 
+def eligible(settings: dict) -> bool:
+    from freehand.runtime.providers import Responses, deployment
+
+    return ("cache_instructions" not in settings
+            and settings.get("provider", Responses.name) == Responses.name
+            and settings.get("auth", "auto") in ("auto", "chatgpt", "api_key")
+            and not settings.get("gateway") and settings.get("reasoning_effort") != "persistent"
+            and str(settings.get("api_base", Responses.api_base)).rstrip("/") == Responses.api_base
+            and deployment(settings.get("model"), settings.get("accounts")) in Responses.CACHE_INSTRUCTION_MODELS)
+
+
+def enable_existing_sessions() -> None:
+    from freehand import session
+    from freehand.runtime import osutil
+
+    root = session.sessions_dir()
+    if osutil.is_link(root) or not root.is_dir():
+        return
+    backups = None
+    updated = skipped = 0
+    for folder in root.iterdir():
+        path = folder / "config.json"
+        try:
+            if (osutil.is_link(folder) or not folder.is_dir() or (folder / session.TRASHED_AT).exists()
+                    or osutil.is_link(path) or not path.is_file() or path.stat().st_nlink != 1):
+                continue
+            raw = path.read_bytes()
+            settings = json.loads(raw)
+            if not isinstance(settings, dict):
+                raise ValueError("Invalid session settings")
+            if not eligible(settings):
+                continue
+            with session.locked(folder):
+                # A session may have been edited between discovery and acquiring its lock.
+                if osutil.is_link(path) or path.read_bytes() != raw:
+                    raise RuntimeError("Settings changed")
+                if backups is None:
+                    backups = Path(tempfile.mkdtemp(dir=root.parent, prefix="session-configs-"))
+                    print(f"Session settings backups: {backups}")
+                target = backups / folder.name
+                target.mkdir(mode=0o700)
+                with (target / "config.json").open("xb") as backup:
+                    backup.write(raw)
+                    backup.flush()
+                    os.fsync(backup.fileno())
+                settings["cache_instructions"] = True
+                session._atomic_write_json(path, settings)
+                updated += 1
+        except (OSError, RuntimeError, ValueError):
+            skipped += 1
+            print(f"Skipped busy or unreadable session: {folder.name}", file=sys.stderr)
+    print(f"Existing sessions updated: {updated}. Busy or unreadable: {skipped}.")
+
+
 def enable_cache() -> None:
     # Use the installed package's lock and atomic writer, without re-syncing unrelated connection settings.
     from freehand import session
@@ -30,17 +84,18 @@ def enable_cache() -> None:
         path = session.settings_path()
         check_config(path)
         settings = session.read_settings()
-        if settings.get("cache_instructions") is True:
-            return
-        if path.exists():
-            with tempfile.NamedTemporaryFile(dir=path.parent, prefix="config.before-fork-", suffix=".bak",
-                                             delete=False) as backup:
-                backup.write(path.read_bytes())
-                backup.flush()
-                os.fsync(backup.fileno())
-            print(f"Settings backup: {backup.name}")
-        settings["cache_instructions"] = True
-        session.write_settings(settings)
+        if settings.get("cache_instructions") is not True:
+            if path.exists():
+                with tempfile.NamedTemporaryFile(dir=path.parent, prefix="config.before-fork-", suffix=".bak",
+                                                 delete=False) as backup:
+                    backup.write(path.read_bytes())
+                    backup.flush()
+                    os.fsync(backup.fileno())
+                print(f"Settings backup: {backup.name}")
+            settings["cache_instructions"] = True
+            session.write_settings(settings)
+    # A previous installer may already have set the global default without updating older chats.
+    enable_existing_sessions()
 
 
 def install() -> None:
@@ -62,7 +117,7 @@ def install() -> None:
     subprocess.run(["uv", "tool", "install", "--reinstall", "--python", "3.12", SOURCE], check=True)
     python = tool / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     subprocess.run([str(python), "-I", str(Path(__file__).resolve()), "--enable-cache"], check=True)
-    print(f"Ready: {command}. Start a new session to use instruction caching.")
+    print(f"Ready: {command}. Reopen FreeHand to load the updated session settings.")
     if not shutil.which("freehand"):
         print("Run `uv tool update-shell` and reopen the terminal to use `freehand` on PATH.")
 
