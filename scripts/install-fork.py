@@ -74,7 +74,7 @@ def enable_existing_sessions() -> None:
     print(f"Existing sessions updated: {updated}. Busy or unreadable: {skipped}.")
 
 
-def enable_cache() -> None:
+def enable_cache(auto_update: bool = False) -> None:
     # Use the installed package's lock and atomic writer, without re-syncing unrelated connection settings.
     from freehand import session
 
@@ -84,7 +84,8 @@ def enable_cache() -> None:
         path = session.settings_path()
         check_config(path)
         settings = session.read_settings()
-        if settings.get("cache_instructions") is not True:
+        if (settings.get("cache_instructions") is not True
+                or (auto_update and settings.get("fork_auto_update") is not True)):
             if path.exists():
                 with tempfile.NamedTemporaryFile(dir=path.parent, prefix="config.before-fork-", suffix=".bak",
                                                  delete=False) as backup:
@@ -93,12 +94,14 @@ def enable_cache() -> None:
                     os.fsync(backup.fileno())
                 print(f"Settings backup: {backup.name}")
             settings["cache_instructions"] = True
+            if auto_update:
+                settings["fork_auto_update"] = True
             session.write_settings(settings)
     # A previous installer may already have set the global default without updating older chats.
     enable_existing_sessions()
 
 
-def install() -> None:
+def install(auto_update: bool = False) -> None:
     if not shutil.which("uv") or not shutil.which("git"):
         raise ValueError("Install uv and Git first: https://docs.astral.sh/uv/getting-started/installation/")
     home = Path(os.environ.get("FREEHAND_HOME") or Path.home() / ".freehand").resolve()
@@ -116,7 +119,8 @@ def install() -> None:
     print(f"Installing FreeHand CLI. Keeping profile: {home}", flush=True)
     subprocess.run(["uv", "tool", "install", "--reinstall", "--python", "3.12", SOURCE], check=True)
     python = tool / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-    subprocess.run([str(python), "-I", str(Path(__file__).resolve()), "--enable-cache"], check=True)
+    flags = ["--auto-update"] if auto_update else []
+    subprocess.run([str(python), "-I", str(Path(__file__).resolve()), "--enable-cache", *flags], check=True)
     print(f"Ready: {command}. Reopen FreeHand to load the updated session settings.")
     if not shutil.which("freehand"):
         print("Run `uv tool update-shell` and reopen the terminal to use `freehand` on PATH.")
@@ -124,12 +128,13 @@ def install() -> None:
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["--enable-cache"]:
+        if sys.argv[1:] in (["--enable-cache"], ["--enable-cache", "--auto-update"]):
             os.umask(0o077)
-            enable_cache()
-        elif not sys.argv[1:]:
-            install()
+            enable_cache(auto_update="--auto-update" in sys.argv)
+        elif sys.argv[1:] in ([], ["--auto-update"]):
+            install(auto_update="--auto-update" in sys.argv)
         else:
-            raise SystemExit("Usage: uv run --isolated --no-project --python 3.12 scripts/install-fork.py")
+            raise SystemExit("Usage: uv run --isolated --no-project --python 3.12 scripts/install-fork.py "
+                             "[--auto-update]")
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"FreeHand installation stopped: {exc}") from None

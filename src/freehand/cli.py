@@ -736,7 +736,7 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     if not sys.stdin.isatty():
         print("The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.", file=sys.stderr)
         return 2
-    from freehand import session, ui
+    from freehand import fork_updates, session, ui
     d = pick_session(cwd, args.resume or None, args.cont) if (args.cont or args.resume is not None) else None
     resumed = d is not None
     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
@@ -755,7 +755,8 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
         # model and effort apply to it, without becoming defaults
         session.apply_run_overrides(app.agent.cfg, {k: v for k, v in overrides.items() if k not in bound})
     try:
-        return app.run()
+        with fork_updates.terminal():
+            return app.run()
     except Exception as exc:                         # the class exists on Windows only, so it is known by its name
         if type(exc).__name__ != "NoConsoleScreenBufferError":
             raise

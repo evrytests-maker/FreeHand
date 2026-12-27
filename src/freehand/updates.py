@@ -1,4 +1,4 @@
-"""Newer releases: a daily check in the background and one line in the terminal that names `freehand update`.
+"""Release checks: GitHub for fork main installed by uv; the daily PyPI check for other installations.
 Only the interactive terminal session calls this; headless runs never do."""
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import freehand
-from freehand import __version__, cli, session
+from freehand import __version__, cli, fork_updates, session
 from freehand.runtime import auth
 
 INDEX = f"https://pypi.org/pypi/{cli.DIST}/json"
@@ -73,7 +73,12 @@ def newer() -> str | None:
 
 def check_later() -> threading.Thread | None:
     """Ask for the latest release in the background, at most once a day. The next start shows what it finds."""
-    if not enabled() or _checked_today(_state()):
+    if not enabled():
+        return None
+    sha = fork_updates.installed()
+    if sha:
+        return fork_updates.check_later(sha)
+    if _checked_today(_state()):
         return None
 
     def work() -> None:
@@ -94,5 +99,8 @@ def check_later() -> threading.Thread | None:
 
 def notice() -> str | None:
     """The line for the start of a session."""
+    sha = fork_updates.installed()
+    if sha:
+        return fork_updates.notice(sha) if enabled() else None
     latest = newer()
     return f"Freehand {latest} is available: freehand update" if latest and enabled() else None

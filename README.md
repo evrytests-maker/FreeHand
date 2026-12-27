@@ -38,6 +38,27 @@ uv run --isolated --no-project --python 3.12 https://raw.githubusercontent.com/e
 в `sessions/<ID>/config.json` для отдельного чата. Возврат к официальному CLI:
 `uv tool install --reinstall --python 3.12 freehand-ai`.
 
+## Обновления форка
+
+Чтобы получать новые коммиты `main` автоматически, **один раз** установите форк с флагом `--auto-update`.
+В старых версиях самого механизма нет. Флаг разрешает устанавливать код из этого репозитория без повторного
+подтверждения. Если предпочитаете обновляться вручную, используйте обычную команду установки выше.
+
+```sh
+uv run --isolated --no-project --python 3.12 https://raw.githubusercontent.com/evrytests-maker/FreeHand/main/scripts/install-fork.py --auto-update
+```
+
+Интерактивный CLI проверяет GitHub при запуске и, для автообновлений, при выходе из долгой сессии, не чаще раза
+в час. После выхода из последнего терминала `uv` обновляет `freehand-ai`. Новая версия действует при следующем
+запуске. Автообновление не запускает миграцию чатов. Без сети можно продолжать работу как обычно.
+
+- Отключить установку: `"fork_auto_update": false` в `~/.freehand/config.json`. Отключить также проверку:
+  `"update_check": false`. Для ручного обновления закройте FreeHand и выполните `uv tool upgrade freehand-ai`.
+- Работает для `uv tool` с веткой `main` этого форка, не для Desktop, исходников или закреплённого коммита.
+  Запуски `freehand -p` и `freehand web` проверку не инициируют.
+- [Изменения Microsoft FreeHand](https://github.com/evrytests-maker/FreeHand/issues/1) отслеживаются ежедневно.
+  Они не попадают в клиент, пока не опубликованы в `main` форка.
+
 ## Что показали мои тесты
 
 48 запросов: 3 модели × 2 подключения (ChatGPT и ключ OpenAI) × 2 варианта × 4 запроса.

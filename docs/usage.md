@@ -392,8 +392,15 @@ is off when the working directory is your home directory.
 
 ## Updates
 
-At the start of an interactive terminal session, at most once a day, Freehand asks PyPI in the background for the
-latest release. When there is a newer one, the next session opens with a line that says so:
+**Fork CLI installed by uv from `evrytests-maker/FreeHand@main`:** the interactive terminal checks GitHub rather
+than PyPI at startup, at most once per hour. Set `"fork_auto_update": true` in `~/.freehand/config.json` to allow
+`uv tool upgrade freehand-ai` after the last interactive terminal exits. This also checks for changes when a long
+session ends. Updates follow the fork's `main` branch, not upstream Microsoft commits. After a history rewrite,
+review the change and update manually. `update_check: false` or `FREEHAND_NO_UPDATE_CHECK=1` disables both checks
+and automatic installation. Headless, web and desktop launches do not trigger this mechanism.
+
+**Other installations:** At the start of an interactive terminal session, at most once a day, Freehand asks PyPI
+in the background for the latest release. When there is a newer one, the next session opens with a line that says so:
 
 ```
 Freehand 0.2.1 is available: freehand update
