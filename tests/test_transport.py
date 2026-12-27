@@ -71,6 +71,48 @@ def test_cache_instructions_only_prefixes_the_outgoing_request(tmp_path, isolate
     assert first["prompt_cache_key"] == second["prompt_cache_key"] == agent.meta["session_id"]
 
 
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.3-astra"])
+@pytest.mark.parametrize("auth", ["chatgpt", "api_key"])
+def test_cache_instructions_retries_and_trace_match_the_wire(tmp_path, isolated_home, monkeypatch, model, auth):
+    from freehand.runtime import calltrace
+
+    signed_in_store(isolated_home, access="plan-token")
+    monkeypatch.setenv("FREEHAND_TEST_KEY", "api-test-key")
+    sent = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            sent.append(self.rfile.read(int(self.headers["Content-Length"])))
+            if len(sent) == 1:
+                return send_json(self, 503, {"error": {"message": "try again"}})
+            send_sse(self, stream_events(finish_response()))
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, model=model, auth=auth, api_key_env="FREEHAND_TEST_KEY",
+                         cache_instructions=True, request_max_retries=1)
+        mod = load_runtime(h)
+        monkeypatch.setattr(mod._providers.Responses, "api_base", url)
+        agent = mod.Agent(h)
+        monkeypatch.setattr(agent, "_sleep", lambda seconds: None)
+        assert agent.run() == 0
+    finally:
+        server.shutdown()
+        server.server_close()
+    trace = calltrace.Reader(calltrace.trace_dir(h))
+    assert len(sent) == 2 and sent[0] == sent[1]
+    assert trace.responses[1][0]["status"] == 503 and trace.responses[2][0]["ok"]
+    prefix = agent.provider.note(agent.prompt)
+    for n in (1, 2):
+        body = trace.body(n)
+        assert trace.check(n) and json.dumps(body).encode() == sent[n - 1]
+        assert "instructions" not in body and body["input"].count(prefix) == 1
+    assert prefix not in fakes.transcript(h)
+
+
 @pytest.mark.parametrize("kind, settings", [
     ("chatgpt", {}), ("api_key", {}), ("none", {"cache_instructions": True}),
     ("chatgpt", {"cache_instructions": "false"}),
