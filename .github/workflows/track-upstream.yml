@@ -1,0 +1,61 @@
+name: Track Microsoft FreeHand
+
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: freehand-upstream-tracker
+
+jobs:
+  track:
+    if: github.repository == 'evrytests-maker/FreeHand' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Update the single upstream tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          issue="repos/$repo/issues/1"
+          sha=$(gh api repos/microsoft/FreeHand/commits/main --jq .sha)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          count=$(gh api "repos/$repo/compare/main...$sha?per_page=1" --jq .ahead_by)
+          [[ "$count" =~ ^[0-9]+$ ]]
+          link="https://github.com/$repo/compare/main...microsoft:main"
+          echo "[Microsoft FreeHand: $count new commits]($link)" >> "$GITHUB_STEP_SUMMARY"
+          gh api "$issue" > issue.json
+          jq -e '(.body | startswith("<!-- freehand-upstream:")) and (.pull_request == null)' issue.json >/dev/null
+          marker="<!-- freehand-upstream:$sha -->"
+          if [[ "$count" == 0 ]]; then
+            state=closed
+            summary='В форк включены все текущие коммиты Microsoft FreeHand.'
+          else
+            state=open
+            summary="В Microsoft FreeHand есть новые коммиты, которых нет в истории этого форка: **$count**."
+          fi
+          body=$(cat <<TEXT
+          $marker
+          $summary
+
+          - [Сравнить с Microsoft]($link)
+          - [Последний коммит Microsoft](https://github.com/microsoft/FreeHand/commit/$sha)
+
+          Задача обновляется автоматически. Код из Microsoft не устанавливается пользователям, пока владелец форка не проверит и не опубликует изменения в main.
+          TEXT
+          )
+          if [[ "$(jq -r .body issue.json)" != "$body" || "$(jq -r .state issue.json)" != "$state" ]]; then
+            gh api -X PATCH "$issue" -f state="$state" -f body="$body" --silent
+            if [[ "$state" == open && "$(jq -r '.body | split("\n")[0]' issue.json)" != "$marker" ]]; then
+              gh api -X POST "$issue/comments" -f body="Новая версия Microsoft: [${sha:0:8}]($link)." --silent
+            fi
+          fi
