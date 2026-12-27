@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -71,7 +72,7 @@ COMMAND_GROUPS = [
     ("Model", {
         "/model": "switch the model",
         "/effort": "reasoning effort, among those the model takes",
-        "/usage": "this session's tokens and cost (and your ChatGPT plan's page)",
+        "/usage": "session tokens, cost and recent cache reads (and your ChatGPT plan's page)",
     }),
     ("Setup", {
         "/login": "sign in with ChatGPT, or save an OpenAI or Anthropic API key",
@@ -196,9 +197,41 @@ def cost_text(agent: Agent, long: bool = True) -> str:
     return f"${m['cost_usd']:.2f}"
 
 
+def session_cache_text(meta: dict[str, Any]) -> str:
+    inp = meta["input_tokens"]
+    return f" ({meta['cached_tokens'] / inp:.2%} cached)" if inp else ""
+
+
+def recent_cache_lines(directory: Path) -> list[str]:
+    """Use provider-reported token counts, including separate responses sharing a WebSocket request ID."""
+    recent: deque[tuple[int, int]] = deque(maxlen=20)
+    try:
+        for row in export.journal(directory):
+            if isinstance(row, dict) and row.get("kind") == "model_call":
+                inp, cached = row.get("input_tokens"), row.get("cached_tokens")
+                if type(inp) is int and type(cached) is int and 0 <= cached <= inp:
+                    recent.append((inp, cached))
+                else:
+                    recent.clear()  # Never label a partial window as the most recent calls.
+    except OSError:
+        return []
+
+    def line(label: str, inp: int, cached: int) -> str:
+        if not inp:
+            return f"{label}: cache data unavailable"
+        return f"{label}: {cached / inp:.2%} cached · {cached:,} / {inp:,} input tokens"
+
+    lines = []
+    if len(recent) > 1:
+        lines.append(line(f"Last {len(recent)} calls", sum(i for i, _ in recent), sum(c for _, c in recent)))
+    if recent:
+        lines.append(line("Last call", *recent[-1]))
+    return lines
+
+
 def status_text(agent: Agent) -> str:
     m, cfg = agent.meta, agent.cfg
-    cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+    cached = session_cache_text(m)
     cost = f" · {cost_text(agent)}" if cost_text(agent) else ""
     window = cfg.get("context_window")
     used = (f"{kfmt(m['last_context_tokens'])}/{kfmt(window)} ({100 * m['last_context_tokens'] / window:.0f}%)"
@@ -2497,7 +2530,7 @@ class Interactive:
         grid.add_column()
         window = cfg.get("context_window")
         used = m["last_context_tokens"]
-        cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+        cached = session_cache_text(m)
         grid.add_row("Model", f"{cfg['model']} · {cfg.get('reasoning_effort')} · {cfg.get('provider') or 'openai-responses'}")
         grid.add_row("Account", plan_text(self.agent))
         grid.add_row("Credentials", " · ".join(self.credentials()) or Text("none: /login", style="warn"))
@@ -2760,12 +2793,14 @@ class Interactive:
             link.append(short_path(target), style=f"accent link file://{target.resolve()}")
             self.renderer.info(link)
         elif cmd == "/usage":
-            m = self.agent.meta
-            cached = f" ({100 * m['cached_tokens'] / m['input_tokens']:.0f}% cached)" if m["input_tokens"] else ""
+            m = self.agent.meta.copy()
+            cached = session_cache_text(m)
             cost = f" · {cost_text(self.agent)}" if cost_text(self.agent) else ""
             calls = m["model_calls"]
             self.say(f"This session: {calls} model call{'s' * (calls != 1)} · in {m['input_tokens']:,}{cached} · "
                      f"out {m['output_tokens']:,}{cost}")
+            for line in recent_cache_lines(self.dir):
+                self.say(line, "dim")
             if m.get("auth") == "chatgpt":           # the plan's limits are ChatGPT's to show
                 self.say(f"Your ChatGPT plan's usage: {auth.USAGE_URL}", "dim")
         elif cmd == "/login":

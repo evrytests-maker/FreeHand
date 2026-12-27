@@ -109,7 +109,8 @@ def test_usage_tells_this_sessions_use_and_names_the_chatgpt_page_only_with_that
         drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
         drv.turn("hello")
         drv.send("/usage\r")
-        wait_until(lambda: "This session: 1 model call ·" in drv.out, what="the usage line")
+        wait_until(lambda: "Last call:" in drv.out, what="the cache line")
+        assert "This session: 1 model call ·" in drv.out and "input tokens" in drv.out
         assert "chatgpt.com" not in drv.out                        # signed in with a key, not with ChatGPT
         drv.quit()
     finally:
