@@ -512,9 +512,9 @@ class Responses:
                         elif kind in ("response.completed", "response.incomplete"):
                             final = items.finish(d)
                             output.extend(final.get("output") or [])
-                            if last is not None:
-                                agent.account(last)               # an earlier response of the chain
-                            last, streaming = final, False
+                            previous, last, streaming = last, final, False
+                            if previous is not None:
+                                agent.account(previous)           # an earlier response of the chain
                             ended = True
                         elif kind == "response.failed":
                             err = (d.get("response") or {}).get("error") or {}
@@ -528,6 +528,11 @@ class Responses:
                                 state["current"], state["open"] = None, False   # what is left waits in the inbox
                                 break
                             # else a steer is still to be answered, or its continuation is still to come
+            except BaseException:
+                # A failed continuation never returns to the caller that normally accounts the final response.
+                if last is not None:
+                    agent.account(last)
+                raise
             finally:
                 watch.stop()
                 with lock:
